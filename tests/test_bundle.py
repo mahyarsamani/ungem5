@@ -360,10 +360,20 @@ def test_initialize_records_local_links(tmp_path, capsys):
     capsys.readouterr()
     # NOTE: Run again on the project it made, as an existing project would
     # to add its links; what is there stays, with warnings.
-    assert initialize("--local_links", "workloads,data/big") == [
-        project / "workloads", project / "data" / "big"
+    # NOTE: Relative to the project or absolute; kept absolute either way.
+    links = f"workloads,{project / 'data' / 'big'}"
+    assert initialize("--local_links", links) == [
+        project.resolve() / "workloads", project.resolve() / "data" / "big"
     ]
     assert "`decorators.py` already exists" in capsys.readouterr().err
+    saved = json.loads((project / "project_config.json").read_text())
+    assert saved["path_config"]["local_links"] == [
+        str(project.resolve() / "workloads"),
+        str(project.resolve() / "data" / "big"),
+    ]
+    for outside in ("../elsewhere", str(tmp_path / "elsewhere"), "."):
+        with pytest.raises(ValueError, match="not a path inside the project"):
+            initialize("--local_links", outside)
 
 
 def test_a_project_config_without_local_links_names_the_key(runnable, tmp_path):

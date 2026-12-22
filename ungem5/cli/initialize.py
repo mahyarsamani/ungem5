@@ -74,9 +74,10 @@ def parse_initialize_args(args):
         "--local_links",
         type=str,
         default="",
-        help="Comma separated list of symlinks in the project, relative to "
-        "project_dir, whose targets count as part of the project when jobs "
-        "are bundled (e.g. workloads, when it links to a shared checkout).",
+        help="Comma separated list of symlinks in the project, absolute or "
+        "relative to project_dir, whose targets count as part of the "
+        "project when jobs are bundled (e.g. workloads, when it links to a "
+        "shared checkout). They are stored as absolute paths.",
         required=False,
     )
 

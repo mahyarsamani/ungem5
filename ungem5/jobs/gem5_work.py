@@ -730,10 +730,10 @@ class gem5PathConfiguration:
         local_links: List[str] = (),
     ):
         """
-        :param local_links: symlinks in the project, relative to
-            `project_dir`, whose targets count as part of the project
+        :param local_links: symlinks in the project, absolute or relative
+            to `project_dir`, whose targets count as part of the project
             when jobs are bundled (e.g. ["workloads"]; see
-            ungem5.jobs.bundle).
+            ungem5.jobs.bundle). Kept absolute, like every other path.
         """
         self._project_dir = Path(project_dir).resolve()
         self._gem5_source_dir = Path(gem5_source_dir).resolve()
@@ -745,13 +745,19 @@ class gem5PathConfiguration:
             ).resolve()
         else:
             self._gem5_resource_json_path = None
-        self._local_links = [str(link) for link in local_links]
-        for link in self._local_links:
-            if Path(link).is_absolute() or ".." in Path(link).parts:
+        self._local_links = []
+        for link in local_links:
+            path = Path(link)
+            path = path if path.is_absolute() else self._project_dir / path
+            # NOTE: Resolve all but the last part: resolving the link
+            # itself would give its target, outside the project.
+            path = path.parent.resolve() / path.name
+            if not path.is_relative_to(self._project_dir) or path == self._project_dir:
                 raise ValueError(
-                    f"local link {link!r} must be a path inside the project, "
-                    "relative to project_dir"
+                    f"local link {link} is not a path inside the project "
+                    f"{self._project_dir}"
                 )
+            self._local_links.append(path)
 
     def project_dir(self):
         return self._project_dir
@@ -769,8 +775,9 @@ class gem5PathConfiguration:
         return self._gem5_out_base_dir
 
     def local_links(self) -> list[Path]:
-        """The project's local links, as absolute paths (not resolved)."""
-        return [self._project_dir / link for link in self._local_links]
+        """The project's local links, as absolute paths (the links
+        themselves, not their targets)."""
+        return list(self._local_links)
 
     def to_dict(self) -> dict:
         return {
