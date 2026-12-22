@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from ungem5.cli.initialize import parse_initialize_args, _process_initialize_args
 from ungem5.jobs.bundle import BundleError, discover, pack, unpack
+from ungem5.jobs.config_util import find_project_config
 from ungem5.jobs.gem5_work import (
     gem5Experiment,
     gem5Job,
@@ -338,6 +340,30 @@ def test_a_worker_runs_code_reached_through_a_local_link(
         job.outdir() / "stderr"
     ).read_text()
     assert (job.outdir() / "result.txt").read_text() == "old seen"
+
+
+def test_initialize_records_local_links(tmp_path, capsys):
+    project, gem5 = tmp_path / "project", tmp_path / "gem5"
+    write(gem5, {"SConstruct": ""})
+    args = [
+        "p", str(project), str(gem5), str(tmp_path / "bin"),
+        str(tmp_path / "out"), "ARM", "CHI", "fast",
+    ]
+
+    def initialize(*extra):
+        assert _process_initialize_args(
+            *parse_initialize_args([*args, *extra])
+        ) == 0
+        return find_project_config(project).path_config().local_links()
+
+    assert initialize() == []
+    capsys.readouterr()
+    # NOTE: Run again on the project it made, as an existing project would
+    # to add its links; what is there stays, with warnings.
+    assert initialize("--local_links", "workloads,data/big") == [
+        project / "workloads", project / "data" / "big"
+    ]
+    assert "`decorators.py` already exists" in capsys.readouterr().err
 
 
 def test_a_project_config_without_local_links_names_the_key(runnable, tmp_path):

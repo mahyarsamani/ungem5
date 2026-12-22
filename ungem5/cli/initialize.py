@@ -70,6 +70,15 @@ def parse_initialize_args(args):
         help="Path to the gem5 resource JSON file.",
         required=False,
     )
+    parser.add_argument(
+        "--local_links",
+        type=str,
+        default="",
+        help="Comma separated list of symlinks in the project, relative to "
+        "project_dir, whose targets count as part of the project when jobs "
+        "are bundled (e.g. workloads, when it links to a shared checkout).",
+        required=False,
+    )
 
     return parser.parse_known_args(args)
 
@@ -86,9 +95,7 @@ def _process_initialize_args(initialize_args, unknown_args) -> int:
         initialize_args.gem5_binary_base_dir,
         initialize_args.gem5_out_base_dir,
         initialize_args.gem5_resource_json_path,
-        # NOTE: A new project lists its local links by hand once it has
-        # some (see ungem5.jobs.bundle).
-        [],
+        [link for link in initialize_args.local_links.split(",") if link],
         initialize_args.default_isas,
         initialize_args.default_protocols,
         initialize_args.default_binary_opt,
