@@ -12,7 +12,7 @@ import pytest
 
 from ungem5.cli.initialize import parse_initialize_args, _process_initialize_args
 from ungem5.jobs.bundle import BundleError, discover, pack, unpack
-from ungem5.jobs.config_util import find_project_config
+from ungem5.jobs.config_util import find_project_config, project_config
 from ungem5.jobs.gem5_work import (
     gem5Experiment,
     gem5Job,
@@ -340,6 +340,21 @@ def test_a_worker_runs_code_reached_through_a_local_link(
         job.outdir() / "stderr"
     ).read_text()
     assert (job.outdir() / "result.txt").read_text() == "old seen"
+
+
+def test_project_config_looks_from_where_it_is_called(
+    runnable, tmp_path, monkeypatch
+):
+    root, _ = runnable
+    _write_project_config(root, [])
+    (root / "scripts").mkdir()
+    # NOTE: The current directory when called, not when imported.
+    monkeypatch.chdir(root / "scripts")
+    assert project_config().name() == "p"
+    assert project_config(root / "components").name() == "p"
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(RuntimeError, match="project_config.json"):
+        project_config()
 
 
 def test_initialize_records_local_links(tmp_path, capsys):

@@ -21,18 +21,16 @@ def _dispatch(command: str, args: list[str]) -> int | None:
 
         return _process_initialize_args(*parse_initialize_args(args))
     if command == "build":
-        from ..jobs.config_util import _get_project_config
+        from ..jobs.config_util import project_config
         from .build import parse_build_args, _process_build_args
 
-        return _process_build_args(
-            _get_project_config(), *parse_build_args(args)
-        )
+        return _process_build_args(project_config(), *parse_build_args(args))
     if command == "run":
-        from ..jobs.config_util import _get_project_config
+        from ..jobs.config_util import project_config
         from .run import parse_run_args, _process_run_args
 
         # NOTE: Passed uncalled: `run --spec` works outside any project.
-        return _process_run_args(_get_project_config, *parse_run_args(args))
+        return _process_run_args(project_config, *parse_run_args(args))
     if command == "work":
         from .work import parse_work_args, _process_work_args
 

@@ -35,14 +35,15 @@ def find_project_config(path: Path) -> gem5ProjectConfiguration | None:
         ) from None
 
 
-def _get_project_config(
-    path: Path = Path.cwd().resolve(),
-) -> gem5ProjectConfiguration:
-    config = find_project_config(path)
+def project_config(path: Path | None = None) -> gem5ProjectConfiguration:
+    """The project config in `path` (the current directory by default)
+    or the nearest directory above it."""
+    start = Path.cwd() if path is None else Path(path)
+    config = find_project_config(start)
     if config is None:
         raise RuntimeError(
-            f"Could not find a project config file anywhere "
-            f"in the path to current directory:\n\t{Path.cwd().resolve()}"
+            f"Could not find {config_file_name} in {start.resolve()} or any "
+            "directory above it"
         )
     return config
 

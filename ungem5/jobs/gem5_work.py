@@ -461,10 +461,6 @@ class gem5Job(Job):
         return shlex.join(self._run_spec.argv())
 
 
-# NOTE: Old name, kept so existing experiment scripts keep working.
-gem5FSSimulation = gem5Job
-
-
 class gem5Build(PerHostJob):
     """Build gem5 on every compatible host, into that host's build dir.
 
@@ -505,7 +501,6 @@ class gem5Build(PerHostJob):
         )
         self._cwd = paths.project_dir()
         self._resources = Resources.of(resources)
-        self._threads = threads or 1
 
     def spec(self):
         return self._spec
