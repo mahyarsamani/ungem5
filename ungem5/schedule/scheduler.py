@@ -53,6 +53,7 @@ from .host import (
     job_status_from_worker,
 )
 from .memory import Estimate, MemoryHistory
+from .runner import RunStatus
 from .state import StateStore
 
 # NOTE: What a job nobody knows anything about may use.
@@ -755,7 +756,7 @@ class Scheduler:
             ):
                 job.set_memory(*memory)
                 self._dirty = True
-            if status == "missing":
+            if status == RunStatus.MISSING:
                 if before == JobStatus.UNKNOWN:
                     # NOTE: The host has no record of this job, so it never
                     # started (e.g. the scheduler died mid-launch).
@@ -772,8 +773,8 @@ class Scheduler:
                     )
                 self._dirty = True
                 continue
-            if status == "retry":
-                self._record_memory(job, host, "retry")
+            if status == RunStatus.RETRY:
+                self._record_memory(job, host, RunStatus.RETRY.value)
                 self._retry(job, host, message or "watcher asked to retry")
                 continue
             new = job_status_from_worker(status)

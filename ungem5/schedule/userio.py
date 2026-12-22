@@ -33,6 +33,10 @@ from .runner import (
     LAUNCH_FILE,
     MEMORY_FILE,
     MEMORY_TRACE_FILE,
+    ExitRecord,
+    LaunchRecord,
+    RunStatus,
+    exit_status,
     read_json,
     write_json_atomic,
 )
@@ -49,7 +53,7 @@ def _inside(path: Path, root: Path) -> bool:
     return path.resolve().is_relative_to(root.resolve())
 
 
-def leader_alive(launch: dict) -> bool:
+def leader_alive(launch: LaunchRecord) -> bool:
     """Is the process recorded in launch.json still the same live process?"""
     try:
         proc = psutil.Process(launch["pid"])
@@ -82,49 +86,41 @@ def resolve_status(outdir: Path) -> Status:
     clock; memory is (bytes resident now, peak bytes so far), with None
     for "now" once the job ended, or None if nothing was measured.
 
-    status is one of "missing", "running", "exited", "failed", "killed",
-    and "retry" (the job's watcher asked for it to be queued again).
+    status is a `RunStatus` value (`runner.exit_status` reads the exit
+    record); a job whose runner died without one is "killed".
     """
     job_dir = _job_dir(outdir)
     launch = read_json(job_dir / LAUNCH_FILE)
     if launch is None:
-        return "missing", None, None, None, None, None
+        return RunStatus.MISSING.value, None, None, None, None, None
     start = launch.get("start_time")
 
-    def from_exit(record: dict) -> Status:
-        rc = record.get("returncode")
-        end = record.get("end_time")
+    def from_exit(record: ExitRecord) -> Status:
         peak = (record.get("memory") or {}).get("peak")
         memory = (None, peak) if peak is not None else None
-        verdict = record.get("watcher")
-        if verdict:
-            status = "retry" if verdict["action"] == "retry" else "failed"
-            message = f"watcher: {verdict['message']}"
-            return status, rc, message, start, end, memory
-        if rc == 0:
-            return "exited", rc, None, start, end, memory
-        if rc is not None and rc < 0 and -rc in record.get(
-            "signals_received", []
-        ):
-            message = f"stopped by signal {-rc}"
-            return "killed", rc, message, start, end, memory
-        if rc is not None and rc < 0:
-            message = f"terminated by signal {-rc}"
-            return "failed", rc, message, start, end, memory
-        return "failed", rc, record.get("error"), start, end, memory
+        status, message = exit_status(record)
+        return (
+            status.value,
+            record.get("returncode"),
+            message,
+            start,
+            record.get("end_time"),
+            memory,
+        )
 
     record = read_json(job_dir / EXIT_FILE)
     if record is not None:
         return from_exit(record)
     if leader_alive(launch):
-        return "running", None, None, start, None, _sampled_memory(job_dir)
+        running = RunStatus.RUNNING.value
+        return running, None, None, start, None, _sampled_memory(job_dir)
     # NOTE: The runner may have written exit.json right after our first look.
     record = read_json(job_dir / EXIT_FILE)
     if record is not None:
         return from_exit(record)
     sampled = _sampled_memory(job_dir)
     return (
-        "killed",
+        RunStatus.KILLED.value,
         None,
         "ended without an exit record (e.g. SIGKILL)",
         start,
@@ -145,7 +141,7 @@ def prepare(outdir: str, cwd: str, files: list, dumps: list) -> None:
         raise ValueError("cwd and outdir must be absolute paths")
     job_dir = _job_dir(out)
     job_dir.mkdir(parents=True, exist_ok=True)
-    if resolve_status(out)[0] == "running":
+    if resolve_status(out)[0] == RunStatus.RUNNING:
         raise RuntimeError(f"a job is already running in {out}")
     for name in (
         LAUNCH_FILE, EXIT_FILE, MEMORY_FILE, MEMORY_TRACE_FILE, INDEX_FILE
@@ -167,7 +163,7 @@ def prepare(outdir: str, cwd: str, files: list, dumps: list) -> None:
     write_json_atomic(job_dir / FILES_FILE, allowed)
 
 
-def launch_record(outdir: str) -> dict | None:
+def launch_record(outdir: str) -> LaunchRecord | None:
     """The job's launch.json, which the runner writes when it starts."""
     return read_json(_job_dir(Path(outdir)) / LAUNCH_FILE)
 

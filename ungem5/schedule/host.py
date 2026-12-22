@@ -13,6 +13,7 @@ import rpyc
 from ..common import pki
 from ..jobs.resources import format_size, parse_size
 from ..jobs.work import Job, JobStatus
+from .runner import RunStatus
 from .worker import PROTOCOL_CONFIG
 
 MAX_BACKOFF = 60.0
@@ -431,9 +432,11 @@ class Host:
 
 
 def job_status_from_worker(status: str) -> JobStatus | None:
+    """The scheduler's status for what a worker reports (a RunStatus
+    value); None for missing and retry, which the scheduler handles."""
     return {
-        "running": JobStatus.RUNNING,
-        "exited": JobStatus.EXITED,
-        "failed": JobStatus.FAILED,
-        "killed": JobStatus.KILLED,
+        RunStatus.RUNNING: JobStatus.RUNNING,
+        RunStatus.EXITED: JobStatus.EXITED,
+        RunStatus.FAILED: JobStatus.FAILED,
+        RunStatus.KILLED: JobStatus.KILLED,
     }.get(status)

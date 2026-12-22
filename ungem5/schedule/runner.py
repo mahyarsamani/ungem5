@@ -8,8 +8,10 @@ The runner leads its own process group, writes D/.job/launch.json (its pid
 and start time) and logs to D/.job/runner.log. It runs `<command>` with
 bash, sends its output to D/stdout and D/stderr and, when the command ends,
 atomically writes D/.job/exit.json. These two records let anyone (a
-restarted worker, a restarted scheduler) tell whether the job is running,
-finished, failed, or was killed, without having been its parent. Then it
+restarted worker, a restarted scheduler, the stats side) tell whether the
+job is running, finished, failed, or was killed, without having been its
+parent: `LaunchRecord` and `ExitRecord` are their keys, and `exit_status`
+reads an ending the same way for everyone. Then it
 indexes every file of D in D/.job/index.json (size, mtime, sha256), so
 readers fetch only the files they need.
 
@@ -45,7 +47,9 @@ import subprocess
 import sys
 import time
 
+from enum import Enum
 from pathlib import Path
+from typing import TypedDict
 
 JOB_DIR = ".job"
 LAUNCH_FILE = "launch.json"
@@ -71,6 +75,82 @@ FORWARDED_SIGNALS = (
     signal.SIGQUIT,
     signal.SIGHUP,
 )
+
+
+class LaunchRecord(TypedDict):
+    """D/.job/launch.json, written when the runner starts."""
+
+    job_id: str
+    # NOTE: The runner, which leads the job's process group; create_time
+    # tells it from a later process that reuses its pid.
+    pid: int
+    pgid: int
+    create_time: float
+    start_time: float
+    cwd: str
+    command: str
+
+
+class WatcherVerdict(TypedDict):
+    action: str  # "fail" or "retry"
+    message: str
+
+
+class ExitRecord(TypedDict):
+    """D/.job/exit.json, written atomically when the job ends. Records
+    written before 2026-11 have no `memory`."""
+
+    # NOTE: None if the command never ran; negative if a signal ended it.
+    returncode: int | None
+    # NOTE: The FORWARDED_SIGNALS the runner received: someone asked the
+    # job to stop.
+    signals_received: list[int]
+    end_time: float
+    # NOTE: Why the command could not start.
+    error: str | None
+    # NOTE: MemoryMeter.result(): the peak and the samples' summary.
+    memory: dict | None
+    # NOTE: None when the watcher said ok, or there is no watcher.
+    watcher: WatcherVerdict | None
+
+
+class RunStatus(str, Enum):
+    """What a job's records say about its run. The stats side
+    (`ungem5.results.jobs`) splits EXITED by the run script's
+    `simulation_finished` marker and calls the other endings failed."""
+
+    MISSING = "missing"  # never launched: no launch record
+    RUNNING = "running"  # launched, no exit record yet
+    EXITED = "exited"  # exit code 0, nothing asked it to stop
+    FAILED = "failed"
+    KILLED = "killed"  # it ended after someone asked it to stop
+    RETRY = "retry"  # its watcher asked for it to be queued again
+
+    def __str__(self) -> str:
+        return self.value
+
+
+def exit_status(record: ExitRecord) -> tuple[RunStatus, str | None]:
+    """How the run that wrote `record` ended, and why, for anyone who
+    reads its records: the worker, the scheduler, or the stats side."""
+    returncode = record.get("returncode")
+    received = record.get("signals_received") or []
+    verdict = record.get("watcher")
+    if verdict:
+        status = (
+            RunStatus.RETRY if verdict["action"] == "retry"
+            else RunStatus.FAILED
+        )
+        return status, f"watcher: {verdict['message']}"
+    if received:
+        ended_by = returncode is not None and returncode < 0
+        signum = -returncode if ended_by else received[-1]
+        return RunStatus.KILLED, f"stopped by signal {signum}"
+    if returncode == 0 and not record.get("error"):
+        return RunStatus.EXITED, None
+    if returncode is not None and returncode < 0:
+        return RunStatus.FAILED, f"terminated by signal {-returncode}"
+    return RunStatus.FAILED, record.get("error")
 
 
 def write_json_atomic(path: Path, data: dict) -> None:
@@ -296,18 +376,16 @@ def main(argv: list[str] | None = None) -> int:
         os.setsid()
     import psutil
 
-    write_json_atomic(
-        job_dir / LAUNCH_FILE,
-        {
-            "job_id": args.job_id,
-            "pid": os.getpid(),
-            "pgid": os.getpgid(0),
-            "create_time": psutil.Process().create_time(),
-            "start_time": time.time(),
-            "cwd": str(args.cwd),
-            "command": command,
-        },
-    )
+    launch: LaunchRecord = {
+        "job_id": args.job_id,
+        "pid": os.getpid(),
+        "pgid": os.getpgid(0),
+        "create_time": psutil.Process().create_time(),
+        "start_time": time.time(),
+        "cwd": str(args.cwd),
+        "command": command,
+    }
+    write_json_atomic(job_dir / LAUNCH_FILE, launch)
     watcher = Watcher.load(job_dir, args.outdir, args.job_id)
     process = read_json(job_dir / PROCESS_FILE) or {}
     nice = int(process.get("nice", 0))
@@ -377,21 +455,19 @@ def main(argv: list[str] | None = None) -> int:
         # an exit code of 0 with a fatal in stderr into a failure.
         verdict = watcher.check(-1, returncode)
 
-    write_json_atomic(
-        job_dir / EXIT_FILE,
-        {
-            "returncode": returncode,
-            "signals_received": received,
-            "end_time": time.time(),
-            "error": error,
-            "memory": meter.result(),
-            "watcher": (
-                None
-                if verdict[0] == "ok"
-                else {"action": verdict[0], "message": verdict[1]}
-            ),
-        },
-    )
+    ended: ExitRecord = {
+        "returncode": returncode,
+        "signals_received": received,
+        "end_time": time.time(),
+        "error": error,
+        "memory": meter.result(),
+        "watcher": (
+            None
+            if verdict[0] == "ok"
+            else {"action": verdict[0], "message": verdict[1]}
+        ),
+    }
+    write_json_atomic(job_dir / EXIT_FILE, ended)
     # NOTE: After exit.json, so the job's end never waits on hashing.
     write_index(args.outdir)
     return 0

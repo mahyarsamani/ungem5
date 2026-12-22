@@ -13,22 +13,32 @@ A job directory holds:
 - whatever the project's own code writes (a measurement window file, for
   example), which a caller judges with its own `done` predicate.
 
-A job is `done` when its `exit.json` reports return code 0, no signal and no
-error, and the run script left `simulation_finished`.
+A job is `done` when its exit record says it exited (`runner.exit_status`:
+return code 0, nothing asked it to stop, no watcher verdict, the same rule
+the scheduler follows) and the run script left `simulation_finished`.
 """
 
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 from ..jobs.markers import FINISHED_MARKER, PARAMS_FILE
-from ..schedule.runner import EXIT_FILE, JOB_DIR, LAUNCH_FILE, read_json
+from ..schedule.runner import (
+    EXIT_FILE,
+    JOB_DIR,
+    LAUNCH_FILE,
+    RunStatus,
+    exit_status,
+    read_json,
+)
 
-# The statuses `job_status` returns.
-DONE = "done"            # exit 0, no signal or error, simulation_finished
-UNFINISHED = "unfinished"  # exit 0 but no simulation_finished
-FAILED = "failed"        # a non-zero exit, a signal, or a runner error
-RUNNING = "running"      # launched, no exit record yet (or still running)
-MISSING = "missing"      # never launched by the runner (no launch record)
+# The statuses `job_status` returns: the runner's RunStatus values, with
+# EXITED split by the marker and the other endings (failed, killed, retry)
+# called failed.
+DONE = "done"  # exited, and simulation_finished
+UNFINISHED = "unfinished"  # exited, but no simulation_finished
+FAILED = RunStatus.FAILED.value  # failed, killed, or its watcher objected
+RUNNING = RunStatus.RUNNING.value  # launched, no exit record yet
+MISSING = RunStatus.MISSING.value  # never launched (no launch record)
 
 
 def job_status(job_dir: Union[str, Path]) -> str:
@@ -39,11 +49,7 @@ def job_status(job_dir: Union[str, Path]) -> str:
     if exit_record is None:
         launched = (record / LAUNCH_FILE).exists()
         return RUNNING if launched else MISSING
-    if (
-        exit_record.get("returncode") != 0
-        or exit_record.get("signals_received")
-        or exit_record.get("error")
-    ):
+    if exit_status(exit_record)[0] != RunStatus.EXITED:
         return FAILED
     return DONE if (job_dir / FINISHED_MARKER).exists() else UNFINISHED
 
