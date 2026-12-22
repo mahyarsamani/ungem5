@@ -20,14 +20,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+# NOTE: matplotlib only for the tutorial notebooks that tests/test_tutorial.py
+# runs; the package itself never plots.
+dev = ["pytest", "matplotlib"]
 # NOTE: The learned memory estimate (ungem5/schedule/model.py).
 model = ["scikit-learn"]
 # NOTE: The stats core (ungem5/stats/) exports to pandas.
 stats = ["pandas>=2"]
 
 [project.urls]
-Homepage = "https://github.com/mahyarsamani/experiment"
+Homepage = "https://github.com/mahyarsamani/ungem5"
 
 [project.scripts]
 helper = "ungem5.cli.helper:main_function"

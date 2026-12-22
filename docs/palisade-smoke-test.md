@@ -1,7 +1,7 @@
 # Smoke test of the ungem5 scheduler on palisade
 
-A single-user run of the new scheduler and one worker on palisade, before `ungem5` becomes the mainline.
-Dry-run on cascade on 2026-11-04 from the `ungem5` branch (`476ea39`, since merged into `main`), isolated from the live `experiment` daemons: everything below passed there.
+A single-user run of the scheduler and one worker on palisade, the first of `ungem5` outside cascade.
+Dry-run on cascade on 2026-11-04 from the `ungem5` branch (`476ea39`, since merged into `main`), with isolated ports, runtime directory and PKI: everything below passed there.
 palisade: x86_64, 8 cores, 31 GB, Python 3.12.3, home on NFS from glacier like cascade, no `/scr/msamani`, nothing of ours running.
 
 ## What is shared and what is not
@@ -10,7 +10,7 @@ The home directory is shared with cascade, so:
 - `~/.config/ungem5/pki` is shared: issue certificates once, from any host.
 - `~/.local/state/ungem5/<host>/<name>` is keyed by host: palisade's state never touches cascade's.
 - `/tmp/ungem5-<uid>` (lock and control socket) is local to each host.
-- `.venv/x86_64` is the venv of the live cascade daemons (`experiment` and `graphix`): do not install into it. Use a separate venv for this test.
+- `.venv/x86_64` holds the pinned `ungem5` that the cascade daemons run: do not install into it. Use a separate venv for this test.
 
 ## 1. A venv for the test (on palisade)
 
@@ -19,12 +19,12 @@ cd ~/darchr/phd
 python3 -m venv ~/darchr/experiment-test/venv-ungem5
 source ~/darchr/experiment-test/venv-ungem5/bin/activate
 pip install -e "tools/ungem5[dev,stats,model]"
-cd tools/ungem5 && pytest -q         # 297 passed, 6 skipped on cascade
+cd tools/ungem5 && pytest -q         # 303 passed on cascade with example_data/ (6 skip without it)
 ```
 
 ## 2. Certificates
 
-Reuse the lab CA so the same certificates serve the old and new daemons during the switchover:
+Reuse the lab CA, made under the old name, so the existing certificates keep working:
 
 ```bash
 mkdir -p ~/.config/ungem5
@@ -104,5 +104,5 @@ Ctrl-C the worker in window 1.
 - A job runs in its `cwd`, not in its outdir: name output files by absolute path, as the gem5 jobs do. The smoke script sets `OUTDIR` for that.
 - The memory reservation learns at once: the second plain job was reserved 243M "(group)" after the first finished with a peak of 18M.
 - `helper schedule` ignores `[scheduler] dashboard_port` in a config file; pass the flag when 9200 is taken.
-- The CA is still named `experiment CA` in `ungem5/common/pki.py`; cosmetic, since the lab CA already exists.
+- The lab CA was made before the rename, so its certificate says `experiment CA`; a CA made now says `ungem5 CA` (`ungem5/common/pki.py`). The name is cosmetic.
 - The control socket needs a short path: `/tmp/ungem5-<uid>` is fine; `UNGEM5_RUNTIME_DIR` under a deep directory fails with `AF_UNIX path too long`.

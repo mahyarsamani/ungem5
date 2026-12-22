@@ -19,7 +19,7 @@ Each job runs as the user who loaded it, in its own systemd unit inside `ungem5-
 mkdir -p /etc/ungem5
 cp deploy/config.toml /etc/ungem5/config.toml   # ports, groups, admins
 python3 -m venv /opt/ungem5/venv
-/opt/ungem5/venv/bin/pip install "ungem5[model] @ git+https://github.com/mahyarsamani/experiment.git@<commit>"
+/opt/ungem5/venv/bin/pip install "ungem5[model] @ git+https://github.com/mahyarsamani/ungem5.git@<commit>"
 ```
 
 The `model` extra (scikit-learn) gives the scheduler a learned memory estimate once 50 runs have finished; the workers don't need it.
