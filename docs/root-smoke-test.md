@@ -25,7 +25,7 @@ Build a wheel as yourself, from the commit under test, and install it into root'
 cd ~/darchr/phd
 python3 -m venv ~/darchr/experiment-test/venv-ungem5     # once; the palisade test's venv
 source ~/darchr/experiment-test/venv-ungem5/bin/activate
-pip install -e "tools/ungem5[dev,stats,model]"           # your console and scheduler
+pip install -e "tools/ungem5[dev]"                       # your console and scheduler
 pip wheel --no-deps -w /tmp/ungem5-wheel tools/ungem5
 
 sudo python3 -m venv /opt/ungem5/venv

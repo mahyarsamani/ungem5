@@ -10,12 +10,11 @@ It merges two earlier packages: `experiment`, the `helper` CLI and its scheduler
 ungem5 needs Python 3.12 or later.
 
 ```bash
-pip install -e ".[stats]"            # the CLI, the scheduler, and the stats (pandas)
-pip install -e ".[dev,stats,model]"  # plus pytest and the learned memory model (scikit-learn)
+pip install -e .           # the CLI, the scheduler and workers, and the stats
+pip install -e ".[dev]"    # plus pytest and matplotlib, for the tests
 ```
 
-The `stats` extra adds pandas, which only the analysis side needs, so a worker can be installed without it.
-The `model` extra gives the scheduler a learned memory estimate.
+Every install is the whole tool: pandas for the stats and scikit-learn for the scheduler's learned memory estimate come with it, so no host lacks a part another one has.
 Install the same version on every host: workers, the scheduler and consoles exchange compiled scripts and must agree.
 
 ## The `helper` command

@@ -19,10 +19,10 @@ Each job runs as the user who loaded it, in its own systemd unit inside `ungem5-
 mkdir -p /etc/ungem5
 cp deploy/config.toml /etc/ungem5/config.toml   # ports, groups, admins
 python3 -m venv /opt/ungem5/venv
-/opt/ungem5/venv/bin/pip install "ungem5[model] @ git+https://github.com/mahyarsamani/ungem5.git@<commit>"
+/opt/ungem5/venv/bin/pip install "ungem5 @ git+https://github.com/mahyarsamani/ungem5.git@<commit>"
 ```
 
-The `model` extra (scikit-learn) gives the scheduler a learned memory estimate once 50 runs have finished; the workers don't need it.
+The install is the whole tool on every machine, the scheduler's learned memory estimate (scikit-learn, used once 50 runs have finished) included.
 
 Root must never run code from a directory a user can write to, so the venv lives in `/opt`, owned by root.
 Install the same commit on every machine and in the venvs users run their consoles from, because the console and the scheduler exchange compiled scripts.

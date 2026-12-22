@@ -11,12 +11,10 @@ fit on all but the newest HOLDOUT of the runs, and the correction is the
 COVERAGE quantile of peak/prediction over those held out, so about
 COVERAGE of similar new jobs fit in what the model reserves.
 
-Needs scikit-learn (`pip install "ungem5[model]"`); without it, or with
-fewer than MIN_RUNS complete runs, there is no model and the history's
-other estimates apply.
+With fewer than MIN_RUNS complete runs there is no model, and the
+history's other estimates apply.
 """
 
-import importlib.util
 import math
 
 from dataclasses import dataclass
@@ -30,10 +28,6 @@ MIN_HOLDOUT = 10
 # categories per column (the rest share one), as the trees allow.
 MAX_COLUMNS = 200
 MAX_CATEGORIES = 250
-
-
-def available() -> bool:
-    return importlib.util.find_spec("sklearn") is not None
 
 
 def flatten(value, prefix: str = "") -> dict:
@@ -101,9 +95,11 @@ class PeakModel:
     @classmethod
     def fit(cls, runs: list[Run]) -> "PeakModel | None":
         """A model of `runs` (complete ones, oldest first), or None if
-        there are too few or scikit-learn is missing."""
-        if len(runs) < MIN_RUNS or not available():
+        there are too few."""
+        if len(runs) < MIN_RUNS:
             return None
+        # NOTE: Imported here: scikit-learn takes a second to load, and a
+        # scheduler with fewer than MIN_RUNS runs never needs it.
         import numpy
 
         from sklearn.ensemble import HistGradientBoostingRegressor

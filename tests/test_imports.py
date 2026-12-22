@@ -63,15 +63,6 @@ def test_stats_does_not_load_the_scheduler():
     assert "ungem5.schedule" not in loaded
 
 
-def test_results_import_without_pandas():
-    # NOTE: None in sys.modules makes `import pandas` raise ImportError, as
-    # on a worker installed without the `stats` extra.
-    _run(
-        "import sys; sys.modules['pandas'] = None; "
-        "from ungem5.results import jobs; "
-        "assert callable(jobs.select_jobs)"
-    )
-
 
 def test_decorators_spell_the_marker_names_of_markers_py():
     path = Path(ungem5.__file__).parent / "jobs" / "assets" / "decorators.py"

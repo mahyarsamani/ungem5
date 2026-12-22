@@ -3,8 +3,6 @@
 import random
 import time
 
-import pytest
-
 from ungem5.jobs.work import Job
 from ungem5.schedule.memory import MemoryHistory
 from ungem5.schedule.model import COVERAGE, MIN_RUNS, PeakModel, Run, flatten
@@ -38,7 +36,6 @@ def runs(count, rng):
 
 
 def test_the_model_reserves_enough_for_most_new_jobs():
-    pytest.importorskip("sklearn")
     rng = random.Random(1)
     assert PeakModel.fit(runs(MIN_RUNS - 1, rng)) is None
     model = PeakModel.fit(runs(300, rng))
@@ -55,7 +52,6 @@ def test_the_model_reserves_enough_for_most_new_jobs():
 
 
 def test_the_history_switches_to_the_model_once_it_can(tmp_path):
-    pytest.importorskip("sklearn")
     rng = random.Random(2)
     history = MemoryHistory(tmp_path / "memory.sqlite", default_memory=1 << 30)
 

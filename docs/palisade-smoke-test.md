@@ -18,7 +18,7 @@ The home directory is shared with cascade, so:
 cd ~/darchr/phd
 python3 -m venv ~/darchr/experiment-test/venv-ungem5
 source ~/darchr/experiment-test/venv-ungem5/bin/activate
-pip install -e "tools/ungem5[dev,stats,model]"
+pip install -e "tools/ungem5[dev]"
 cd tools/ungem5 && pytest -q         # 303 passed on cascade with example_data/ (6 skip without it)
 ```
 
