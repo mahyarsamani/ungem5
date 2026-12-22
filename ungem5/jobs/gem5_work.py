@@ -15,6 +15,7 @@ from ..common.log import warn
 from ..run.simulate import RunSpec
 from ..schedule.runner import JOB_DIR
 from .bundle import Bundle, discover, local_path
+from .markers import FINISHED_MARKER
 from .resources import Resources
 from .work import Job, Experiment, PerHostJob, ProjectConfiguration
 
@@ -235,6 +236,42 @@ def _literal(value) -> str:
     return repr(value)
 
 
+def gem5_watcher(timeout: int | None = None) -> str:
+    """The watcher every gem5Job has (see `Job.watcher`), in bash.
+
+    It fails the job on the first `panic: ` or `fatal: ` in its stderr; on
+    an exit code of 0 without the `simulation_finished` marker that
+    `record_args` writes once the run function returns (gem5 exits 0 after
+    many ends that are not a finished run); and, with `timeout`, once the
+    job has run that many seconds, so a hung gem5 gives back its
+    reservation. It prints nothing when all is well, so a subclass can
+    add checks after it: `return super().watcher() + MY_CHECKS`.
+    """
+    script = (
+        'line=$(grep -m1 -E "(panic|fatal): " "$JOB_OUTDIR/stderr" '
+        "2>/dev/null)\n"
+        'if [ -n "$line" ]; then\n'
+        '    echo "fail ${line:0:100}"\n'
+        "    exit 0\n"
+        "fi\n"
+        'if [ "$JOB_RUNNING" = 0 ] && [ "${JOB_EXIT_CODE:-1}" = 0 ] \\\n'
+        f'   && [ ! -f "$JOB_OUTDIR/{FINISHED_MARKER}" ]; then\n'
+        f'    echo "fail exited 0 without {FINISHED_MARKER}"\n'
+        "    exit 0\n"
+        "fi\n"
+    )
+    if timeout is not None:
+        seconds = int(timeout)
+        script += (
+            f'if [ "$JOB_RUNNING" = 1 ] && [ "$JOB_ELAPSED" -ge {seconds} ]; '
+            "then\n"
+            f'    echo "fail timed out after {seconds}s"\n'
+            "    exit 0\n"
+            "fi\n"
+        )
+    return script
+
+
 class gem5Job(Job):
     """One gem5 run: `gem5 --outdir=<outdir> <script> <args> --<kwargs>`.
 
@@ -246,7 +283,18 @@ class gem5Job(Job):
     `resources` is a Resources (one core, and your guess of the peak
     memory) or None. The scheduler learns memory per (binary, build, gem5
     source, script content, arguments, input file sizes); see `features`.
+
+    Every gem5Job is watched by `gem5_watcher`; set `timeout` (seconds) in
+    a subclass to fail runs that take longer, and override `watcher` to
+    add checks or replace them.
     """
+
+    # NOTE: Seconds a run may take before its watcher fails it; None is no
+    # limit. It is checked every `watch_interval` seconds.
+    timeout: int | None = None
+
+    def watcher(self) -> str:
+        return gem5_watcher(self.timeout)
 
     @staticmethod
     def _cli_args(args, kwargs, shorten: bool) -> list[str]:

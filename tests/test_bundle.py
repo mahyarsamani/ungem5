@@ -193,6 +193,9 @@ def runnable(tmp_path):
             "out = Path(sys.argv[1])\n"
             "data = Path('inputs/data.txt').read_text().strip()\n"
             "(out / 'result.txt').write_text(f'{VALUE} {data}')\n"
+            # NOTE: What record_args writes when the run function returns;
+            # gem5Job's watcher fails a run that exits 0 without it.
+            "(out / 'simulation_finished').touch()\n"
         ),
         "components/__init__.py": "",
         "components/value.py": "VALUE = 'old'\n",

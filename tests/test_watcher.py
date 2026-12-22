@@ -6,6 +6,8 @@ from pathlib import Path
 
 import psutil
 
+from ungem5.jobs.gem5_work import gem5Experiment, gem5Job, gem5_watcher
+from ungem5.jobs.markers import FINISHED_MARKER
 from ungem5.jobs.work import Job
 from ungem5.schedule.scheduler import current_user
 from ungem5.schedule.userio import resolve_status
@@ -128,3 +130,59 @@ def test_job_without_watcher_has_no_watcher_files(tmp_path):
     # NOTE: Only the process settings, which every job has.
     assert [label for label, _, _ in job.dumps()] == ["process"]
     assert "watcher.log" not in dict(job.files())
+
+
+# NOTE: gem5_watcher against plain commands that act like gem5 runs; a job
+# runs in tmp_path, so its outdir is job/.
+
+
+def test_gem5_watcher_fails_a_panic_while_the_run_goes_on(tmp_path):
+    command = 'echo "src/mem/x.cc:12: panic: boom" >&2; sleep 30'
+    outdir = launch(tmp_path, command, gem5_watcher())
+    status, _, message, start, end, _ = wait_ended(outdir)
+    assert (status, message) == (
+        "failed", "watcher: src/mem/x.cc:12: panic: boom"
+    )
+    assert end - start < 10
+
+
+def test_gem5_watcher_fails_an_exit_0_without_the_marker(tmp_path):
+    outdir = launch(tmp_path, "exit 0", gem5_watcher())
+    status, returncode, message, *_ = wait_ended(outdir)
+    assert (status, returncode) == ("failed", 0)
+    assert message == f"watcher: exited 0 without {FINISHED_MARKER}"
+
+
+def test_gem5_watcher_passes_a_finished_run(tmp_path):
+    command = f"sleep 0.5; touch job/{FINISHED_MARKER}"
+    outdir = launch(tmp_path, command, gem5_watcher(timeout=60))
+    assert wait_ended(outdir)[0] == "exited"
+    assert "fail" not in log(outdir)
+
+
+def test_gem5_watcher_times_out_a_run(tmp_path):
+    outdir = launch(tmp_path, "sleep 30", gem5_watcher(timeout=1))
+    status, _, message, start, end, _ = wait_ended(outdir)
+    assert (status, message) == ("failed", "watcher: timed out after 1s")
+    assert end - start < 10
+
+
+def test_gem5_watcher_takes_checks_added_after_it(tmp_path):
+    script = gem5_watcher() + 'echo "fail project check"\n'
+    outdir = launch(tmp_path, "sleep 30", script)
+    status, _, message, *_ = wait_ended(outdir)
+    assert (status, message) == ("failed", "watcher: project check")
+
+
+def test_every_gem5_job_is_watched(tmp_path):
+    experiment = gem5Experiment(
+        "e", tmp_path, tmp_path / "gem5", tmp_path / "out", bundle=False
+    )
+
+    class LongRun(gem5Job):
+        timeout = 3600
+
+    assert gem5Job(experiment, None, "run.py").watcher() == gem5_watcher()
+    watched = LongRun(experiment, None, "run.py")
+    assert watched.watcher() == gem5_watcher(3600)
+    assert "watcher.log" in dict(watched.files())
