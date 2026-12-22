@@ -31,6 +31,7 @@ from typing import Iterable
 import psutil
 import rpyc
 
+from ..jobs.work import short_id
 from .userio import HelperIO, LocalIO, leader_alive
 
 ALLOWED_SIGNALS = {
@@ -256,7 +257,7 @@ class Worker(rpyc.Service):
                 break
             time.sleep(0.05)
         raise RuntimeError(
-            f"the runner of {job_id[:12]} did not start; see "
+            f"the runner of {short_id(job_id, 12)} did not start; see "
             f"{outdir}/.job/runner.log or {where}"
         )
 

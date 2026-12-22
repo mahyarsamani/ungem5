@@ -15,7 +15,7 @@ import ungem5.schedule.worker as worker_module
 
 from ungem5.jobs.resources import Resources
 from ungem5.jobs.script import compile_objects
-from ungem5.jobs.work import Experiment, Job, JobStatus
+from ungem5.jobs.work import Experiment, Job, JobStatus, short_id
 from ungem5.schedule.daemon import ControlService, PeerUidAuthenticator
 from ungem5.schedule.dashboard import COOKIE, Dashboard
 from ungem5.schedule.host import Host
@@ -78,7 +78,7 @@ def test_users_have_namespaces_and_change_only_their_own(tmp_path):
 
     # NOTE: A short name means one's own job; another's needs its full name.
     assert _run_as(scheduler, "alice", "signal", jobs=["e-0"], signal="kill") == [
-        "alice/e-: sent kill"
+        "alice/e-0: sent kill"
     ]
     assert _run_as(
         scheduler, "alice", "signal", jobs=["bob/e-0"], signal="kill"
@@ -90,6 +90,31 @@ def test_users_have_namespaces_and_change_only_their_own(tmp_path):
     # NOTE: Admins may change anyone's.
     assert _run_as(scheduler, "boss", "kill", experiment="bob/e") == [
         "killing experiment bob/e"
+    ]
+
+
+def test_messages_shorten_job_ids_after_the_owner(tmp_path):
+    assert short_id("0123456789abcdef") == "01234567"
+    assert short_id("alice/0123456789abcdef") == "alice/01234567"
+    assert short_id("alice/0123456789abcdef", 12) == "alice/0123456789ab"
+    scheduler, root = lab_scheduler()
+    experiment = Experiment("e", tmp_path / "e")
+    for digest in ("0123456789abcdef", "fedcba9876543210"):
+        experiment.register_job(
+            Job("e", tmp_path, "c", "c", tmp_path / "e" / digest, None, digest)
+        )
+    known = [Host("h", "x86_64", "localhost", insecure=True)]
+    _run_as(
+        scheduler, "alice", "load",
+        compiled=compile_objects("/p/s.py", "", [], [experiment], known),
+    )
+    scheduler._tick()
+    launched = sorted(
+        message for _, _, _, message in scheduler.events().since(0)
+        if message.startswith("Launched job")
+    )
+    assert [line.split()[2] for line in launched] == [
+        "alice/01234567", "alice/fedcba98"
     ]
 
 

@@ -37,6 +37,7 @@ from rpyc.utils.helpers import classpartial
 
 from ..common.log import error, info, install_warning_format
 from ..jobs import settings
+from ..jobs.work import short_id
 from .dashboard import Dashboard
 from .host import HostUnreachable, JobError
 from .scheduler import Caller, CommandError, Scheduler
@@ -128,7 +129,8 @@ class ControlService(rpyc.Service):
     def _check_readable(self, job_id: str) -> None:
         if not self._scheduler.may_read(self._caller, job_id):
             raise ValueError(
-                f"only the owner of {job_id[:12]} and admins see its files"
+                f"only the owner of {short_id(job_id, 12)} and admins see "
+                "its files"
             )
 
     def exposed_job_index(self, job_id: str) -> str:

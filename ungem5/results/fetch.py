@@ -29,6 +29,7 @@ from typing import Callable, Iterable, Protocol
 
 from ..jobs.markers import FINISHED_MARKER, PARAMS_FILE
 from ..jobs.resources import format_size
+from ..jobs.work import short_id
 from ..schedule.runner import EXIT_FILE, JOB_DIR, LAUNCH_FILE
 from ..schedule.userio import MAX_READ
 
@@ -137,7 +138,7 @@ class JobFetch:
     error: str | None = None
 
     def line(self) -> str:
-        name = self.job_id[:12]
+        name = short_id(self.job_id, 12)
         if self.error is not None:
             return f"{name}: failed, {self.error}"
         if self.skipped is not None:

@@ -25,7 +25,7 @@ from typing import Any, Iterable
 
 from ..schedule.host import Host
 from . import bundle
-from .work import Experiment, Job, PerHostJob
+from .work import Experiment, Job, PerHostJob, short_id
 
 
 class ScriptError(Exception):
@@ -92,7 +92,7 @@ def _compatible(
                 names.append(host.name())
         except Exception as e:
             warnings.append(
-                f"compatible_with_host of {item.id()[:12]} raised "
+                f"compatible_with_host of {short_id(item.id(), 12)} raised "
                 f"{type(e).__name__}: {e} for host {host.name()}; not "
                 "running it there"
             )

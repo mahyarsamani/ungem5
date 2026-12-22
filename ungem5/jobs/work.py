@@ -15,6 +15,12 @@ if TYPE_CHECKING:
 MEMORY_EXCEED_ACTIONS = ("pause", "kill", "retry")
 
 
+def short_id(job_id: str, length: int = 8) -> str:
+    """`job_id` cut to `length` characters for messages, after the owner's
+    "<user>/" in a lab, so a lab id keeps what tells jobs apart."""
+    return job_id[: job_id.find("/") + 1 + length]
+
+
 class JobStatus(Enum):
     QUEUED = "queued"
     LAUNCHING = "launching"
@@ -526,7 +532,7 @@ class Job:
 
     def __str__(self):
         return (
-            f"{self.__class__.__name__}(id={self._id[:8]}, "
+            f"{self.__class__.__name__}(id={short_id(self._id)}, "
             f"command={self._shorthand_command}, status={self._status})"
         )
 

@@ -37,7 +37,14 @@ from typing import Iterable
 
 from ..jobs.bundle import BundleError, unpack
 from ..jobs.resources import format_size, parse_size
-from ..jobs.work import Experiment, Job, JobStatus, LoadedJob, PerHostJob
+from ..jobs.work import (
+    Experiment,
+    Job,
+    JobStatus,
+    LoadedJob,
+    PerHostJob,
+    short_id,
+)
 from .host import (
     SIGNAL,
     Host,
@@ -622,13 +629,15 @@ class Scheduler:
             for parent_id in plain:
                 parent = self._jobs.get(parent_id)
                 if parent is None:
-                    blocked.append(f"{parent_id[:12]} was deleted")
+                    blocked.append(f"{short_id(parent_id, 12)} was deleted")
                 elif parent.status() in (JobStatus.FAILED, JobStatus.KILLED):
-                    blocked.append(f"{parent_id[:12]} {parent.status()}")
+                    blocked.append(
+                        f"{short_id(parent_id, 12)} {parent.status()}"
+                    )
                 elif parent.status() == JobStatus.BLOCKED:
-                    blocked.append(f"{parent_id[:12]} is blocked")
+                    blocked.append(f"{short_id(parent_id, 12)} is blocked")
                 elif parent.status() != JobStatus.EXITED:
-                    waiting.append(parent_id[:12])
+                    waiting.append(short_id(parent_id, 12))
             if per_host:
                 ready, possible = set(), False
                 for host in self._hosts.values():
@@ -752,8 +761,8 @@ class Scheduler:
                     # started (e.g. the scheduler died mid-launch).
                     job.forget()
                     self._events.info(
-                        f"Job {job.id()[:8]} never started on {host.name()}; "
-                        "queued it again."
+                        f"Job {short_id(job.id())} never started on "
+                        f"{host.name()}; queued it again."
                     )
                 else:
                     job.set_status(
@@ -782,21 +791,23 @@ class Scheduler:
             self._dirty = True
             if new == JobStatus.RUNNING:
                 self._events.info(
-                    f"Job {job.id()[:8]} is running on {host.name()}."
+                    f"Job {short_id(job.id())} is running on {host.name()}."
                 )
             elif new == JobStatus.EXITED:
                 self._events.info(
-                    f"Job {job.id()[:8]} ({job.shorthand_command()}) finished."
+                    f"Job {short_id(job.id())} "
+                    f"({job.shorthand_command()}) finished."
                 )
             elif new == JobStatus.FAILED:
                 self._events.error(
-                    f"Job {job.id()[:8]} ({job.shorthand_command()}) failed "
-                    f"on {host.name()}: returncode={returncode}"
+                    f"Job {short_id(job.id())} ({job.shorthand_command()}) "
+                    f"failed on {host.name()}: returncode={returncode}"
                     + (f", {message}" if message else "")
                 )
             elif new == JobStatus.KILLED:
                 self._events.warn(
-                    f"Job {job.id()[:8]} ({job.shorthand_command()}) was killed"
+                    f"Job {short_id(job.id())} ({job.shorthand_command()}) "
+                    "was killed"
                     + (f": {message}" if message else ".")
                 )
 
@@ -835,8 +846,8 @@ class Scheduler:
             self._hold(used, job, 0, extra, extra)
             self._dirty = True
             self._events.info(
-                f"Job {job.id()[:12]} uses {format_size(now)}, past the "
-                f"{format_size(reserved)} reserved for it; reserved "
+                f"Job {short_id(job.id(), 12)} uses {format_size(now)}, past "
+                f"the {format_size(reserved)} reserved for it; reserved "
                 f"{format_size(grant)} now."
             )
             return
@@ -851,14 +862,16 @@ class Scheduler:
         try:
             host.signal(job, SIGNAL.KILL.value)
         except (HostUnreachable, JobError) as e:
-            self._events.error(f"Killing job {job.id()[:12]}: {e}")
+            self._events.error(f"Killing job {short_id(job.id(), 12)}: {e}")
             return
         self._dirty = True
         if action == "kill":
             job.set_status(JobStatus.FAILED, message=f"memory: {message}")
             job.set_times(None, time.time())
             self._record_memory(job, host, JobStatus.FAILED.value)
-            self._events.error(f"Job {job.id()[:12]} {message}; killed it.")
+            self._events.error(
+                f"Job {short_id(job.id(), 12)} {message}; killed it."
+            )
             return
         self._record_memory(job, host, JobStatus.KILLED.value)
         self._memory_floors[job.id()] = grant
@@ -866,8 +879,8 @@ class Scheduler:
         job.reset()
         job.set_pending(JobStatus.QUEUED, f"retry with more memory: {message}")
         self._events.warn(
-            f"Job {job.id()[:12]} {message}; killed it, and queued it again "
-            f"with {format_size(grant)}."
+            f"Job {short_id(job.id(), 12)} {message}; killed it, and queued "
+            f"it again with {format_size(grant)}."
         )
 
     def _check_host_memory(self, host: Host) -> None:
@@ -900,21 +913,22 @@ class Scheduler:
                 oldest = min(paused, key=lambda j: j.start_time() or 0)
                 if self._thaw(oldest, host):
                     self._events.info(
-                        f"Job {oldest.id()[:12]} goes on: {host.name()} has "
-                        f"{format_size(available)} free again."
+                        f"Job {short_id(oldest.id(), 12)} goes on: "
+                        f"{host.name()} has {format_size(available)} free "
+                        "again."
                     )
 
     def _pause(self, job: Job, host: Host, reason: str, message: str) -> None:
         try:
             frozen = host.freeze(job, True)
         except (HostUnreachable, JobError) as e:
-            self._events.error(f"Pausing job {job.id()[:12]}: {e}")
+            self._events.error(f"Pausing job {short_id(job.id(), 12)}: {e}")
             return
         if not frozen:
             return
         job.pause(reason, message)
         self._dirty = True
-        short = job.id()[:12]
+        short = short_id(job.id(), 12)
         self._events.warn(
             f"Paused job {short}: it {message}. `resume {short}` lets it go "
             f"on, `retry {short} --memory SIZE` runs it again with more, "
@@ -927,7 +941,7 @@ class Scheduler:
         try:
             host.freeze(job, False)
         except (HostUnreachable, JobError) as e:
-            self._events.error(f"Resuming job {job.id()[:12]}: {e}")
+            self._events.error(f"Resuming job {short_id(job.id(), 12)}: {e}")
             return False
         job.unpause()
         self._dirty = True
@@ -999,7 +1013,7 @@ class Scheduler:
         try:
             trace = host.memory_trace(job)
         except (HostUnreachable, JobError) as e:
-            self._logger.info(f"No memory trace for {job.id()[:8]}: {e}")
+            self._logger.info(f"No memory trace for {short_id(job.id())}: {e}")
             trace = []
         co_jobs, co_reserved = self._launch_context.pop(
             job.id(), (None, None)
@@ -1009,20 +1023,23 @@ class Scheduler:
                 job, host.name(), outcome, trace, co_jobs, co_reserved
             )
         except Exception:
-            self._logger.exception(f"Recording memory of {job.id()[:8]}.")
+            self._logger.exception(
+                f"Recording memory of {short_id(job.id())}."
+            )
             return
         reserved = job.reserved()
         if reserved and job.memory_peak() > reserved:
             self._events.warn(
-                f"Job {job.id()[:8]} used {format_size(job.memory_peak())}, "
-                f"more than the {format_size(reserved)} reserved for it."
+                f"Job {short_id(job.id())} used "
+                f"{format_size(job.memory_peak())}, more than the "
+                f"{format_size(reserved)} reserved for it."
             )
 
     def _retry(self, job: Job, host: Host, message: str) -> None:
         self._dirty = True
         if job.retry(message):
             self._events.warn(
-                f"Job {job.id()[:8]} ({job.shorthand_command()}) on "
+                f"Job {short_id(job.id())} ({job.shorthand_command()}) on "
                 f"{host.name()}: {message}; queued it again "
                 f"({job.retries()}/{job.max_retries})."
             )
@@ -1034,7 +1051,7 @@ class Scheduler:
         if job.end_time() is None:
             job.set_times(None, time.time())
         self._events.error(
-            f"Job {job.id()[:8]} ({job.shorthand_command()}) on "
+            f"Job {short_id(job.id())} ({job.shorthand_command()}) on "
             f"{host.name()}: {message}; gave up after {job.max_retries} "
             "retries."
         )
@@ -1057,7 +1074,8 @@ class Scheduler:
                     self._host_lost(host, e)
                 except JobError as e:
                     self._events.error(
-                        f"Killing job {job.id()[:8]} on {host.name()}: {e}"
+                        f"Killing job {short_id(job.id())} on "
+                        f"{host.name()}: {e}"
                     )
 
     def _remove_experiment(self, name: str) -> None:
@@ -1094,7 +1112,7 @@ class Scheduler:
     def _refuse_if_needed(self, job_ids: set[str], what: str) -> None:
         dependents = self._pending_dependents(job_ids)
         if dependents:
-            ids = ", ".join(job.id()[:12] for job in dependents[:10])
+            ids = ", ".join(short_id(job.id(), 12) for job in dependents[:10])
             more = (
                 f" and {len(dependents) - 10} more"
                 if len(dependents) > 10
@@ -1231,7 +1249,8 @@ class Scheduler:
         except JobError as e:
             job.set_status(JobStatus.FAILED, message=f"launch failed: {e}")
             self._events.error(
-                f"Launching job {job.id()[:8]} on {host.name()} failed: {e}"
+                f"Launching job {short_id(job.id())} on {host.name()} "
+                f"failed: {e}"
             )
         except HostUnreachable as e:
             job.set_status(JobStatus.UNKNOWN)
@@ -1239,8 +1258,9 @@ class Scheduler:
         else:
             job.set_status(JobStatus.RUNNING)
             self._events.info(
-                f"Launched job {job.id()[:8]} ({job.shorthand_command()}) "
-                f"on {host.name()} with {format_size(memory)} reserved "
+                f"Launched job {short_id(job.id())} "
+                f"({job.shorthand_command()}) on {host.name()} with "
+                f"{format_size(memory)} reserved "
                 f"({self._estimate(job).source})."
             )
             if host.name() in self._partitions:
@@ -1437,9 +1457,9 @@ class Scheduler:
             job.restore_runtime_state(saved)
         for job_id, saved in orphans:
             self._events.warn(
-                f"Job {job_id[:8]} ({saved['status']} on {saved['host']}, "
-                f"outdir {saved['outdir']}) is no longer defined by any "
-                "script; it is not tracked anymore."
+                f"Job {short_id(job_id)} ({saved['status']} on "
+                f"{saved['host']}, outdir {saved['outdir']}) is no longer "
+                "defined by any script; it is not tracked anymore."
             )
         self._dirty = True
         self._publish()
@@ -1572,7 +1592,8 @@ class Scheduler:
             for parent_id in job.dependency_ids()[0]:
                 if parent_id not in defined and parent_id not in self._jobs:
                     raise CommandError(
-                        f"job {job.id()[:12]} depends on {parent_id[:12]}, "
+                        f"job {short_id(job.id(), 12)} depends on "
+                        f"{short_id(parent_id, 12)}, "
                         "which is neither loaded nor registered in an "
                         "experiment of this script"
                     )
@@ -1586,7 +1607,7 @@ class Scheduler:
                 cycle = path[path.index(job_id) :] + [job_id]
                 raise CommandError(
                     "dependency cycle: "
-                    + " -> ".join(step[:12] for step in cycle)
+                    + " -> ".join(short_id(step, 12) for step in cycle)
                 )
             if job_id in done:
                 return
@@ -1673,8 +1694,8 @@ class Scheduler:
                 counts[outcome] = counts.get(outcome, 0) + 1
                 if outcome == "duplicate":
                     lines.append(
-                        f"job {job.id()[:8]} in {name} duplicates one in "
-                        f"{self._jobs[job.id()].experiment()}; skipped"
+                        f"job {short_id(job.id())} in {name} duplicates one "
+                        f"in {self._jobs[job.id()].experiment()}; skipped"
                     )
             skipped_deleted += counts.get("deleted", 0)
             line = f"{name}: {counts.get('added', 0)} new job(s)"
@@ -1941,7 +1962,7 @@ class Scheduler:
         target = self._resolve_job(job)
         guess = target.memory_guess()
         lines = [
-            f"{target.id()[:12]} ({target.shorthand_command()}): "
+            f"{short_id(target.id(), 12)} ({target.shorthand_command()}): "
             f"{target.cores()} core(s), guess "
             + (format_size(guess) if guess else "none")
         ]
@@ -1982,23 +2003,28 @@ class Scheduler:
         target = self._resolve_job(job)
         if not self.may_read(self._caller, target.id()):
             raise CommandError(
-                f"only the owner of {target.id()[:12]} and admins see its files"
+                f"only the owner of {short_id(target.id(), 12)} and admins "
+                "see its files"
             )
         host = self._hosts.get(target.host() or "")
         if host is None or not host.up():
-            raise CommandError(f"{target.id()[:12]}: its host is not connected")
+            raise CommandError(
+                f"{short_id(target.id(), 12)}: its host is not connected"
+            )
         try:
             index = host.job_index(target.owner(), target.outdir())
         except (HostUnreachable, JobError) as e:
-            raise CommandError(f"{target.id()[:12]}: {e}")
+            raise CommandError(f"{short_id(target.id(), 12)}: {e}")
         if index is None:
-            return [f"{target.id()[:12]}: no index yet (it hasn't ended)"]
+            return [
+                f"{short_id(target.id(), 12)}: no index yet (it hasn't ended)"
+            ]
         files = index["files"]
         shown = sorted(
             name for name in files if match is None or fnmatch(name, match)
         )
         lines = [
-            f"{target.id()[:12]}: {len(files)} file(s), "
+            f"{short_id(target.id(), 12)}: {len(files)} file(s), "
             f"{format_size(sum(entry[0] for entry in files.values()))}"
         ]
         for name in shown[:FILES_SHOWN]:
@@ -2030,8 +2056,8 @@ class Scheduler:
             for job in jobs:
                 if not (self._caller.admin or job.owner() == self._caller.user):
                     raise CommandError(
-                        f"only the owner of {job.id()[:12]} and admins see "
-                        "its files"
+                        f"only the owner of {short_id(job.id(), 12)} and "
+                        "admins see its files"
                     )
                 found.setdefault(job.id(), job)
         return [
@@ -2054,31 +2080,33 @@ class Scheduler:
         for prefix in jobs:
             job = self._resolve_job(prefix)
             if not self._mine(job.id()):
-                lines.append(f"{job.id()[:8]}: not yours")
+                lines.append(f"{short_id(job.id())}: not yours")
                 continue
             host = self._hosts.get(job.host() or "")
             if not job.status().active() or host is None:
-                lines.append(f"{job.id()[:8]}: not running")
+                lines.append(f"{short_id(job.id())}: not running")
                 continue
             if not host.up():
-                lines.append(f"{job.id()[:8]}: host {host.name()} is down")
+                lines.append(
+                    f"{short_id(job.id())}: host {host.name()} is down"
+                )
                 continue
             try:
                 sent = host.signal(job, self.SIGNALS[signal])
             except HostUnreachable as e:
                 self._host_lost(host, e)
-                lines.append(f"{job.id()[:8]}: {e}")
+                lines.append(f"{short_id(job.id())}: {e}")
                 continue
             except JobError as e:
-                lines.append(f"{job.id()[:8]}: {e}")
+                lines.append(f"{short_id(job.id())}: {e}")
                 continue
             if sent and job.status() == JobStatus.PAUSED:
                 # NOTE: A frozen job acts on a signal once it thaws.
                 self._thaw(job, host)
             lines.append(
-                f"{job.id()[:8]}: sent {signal}"
+                f"{short_id(job.id())}: sent {signal}"
                 if sent
-                else f"{job.id()[:8]}: was not running"
+                else f"{short_id(job.id())}: was not running"
             )
         return lines
 
@@ -2088,17 +2116,19 @@ class Scheduler:
         lines = []
         for prefix in jobs:
             job = self._resolve_job(prefix)
-            self._require_mine(job.id(), f"job {job.id()[:12]}")
+            self._require_mine(job.id(), f"job {short_id(job.id(), 12)}")
             host = self._hosts.get(job.host() or "")
             if job.status() != JobStatus.PAUSED or host is None:
-                lines.append(f"{job.id()[:12]}: not paused")
+                lines.append(f"{short_id(job.id(), 12)}: not paused")
                 continue
             if not host.up():
-                lines.append(f"{job.id()[:12]}: host {host.name()} is down")
+                lines.append(
+                    f"{short_id(job.id(), 12)}: host {host.name()} is down"
+                )
                 continue
             if self._thaw(job, host):
                 job.set_reserved(max(job.reserved() or 0, job.memory_now() or 0))
-                lines.append(f"{job.id()[:12]}: resumed")
+                lines.append(f"{short_id(job.id(), 12)}: resumed")
         return lines
 
     def _cmd_retry(
@@ -2113,16 +2143,16 @@ class Scheduler:
         lines = []
         for prefix in jobs:
             job = self._resolve_job(prefix)
-            self._require_mine(job.id(), f"job {job.id()[:12]}")
+            self._require_mine(job.id(), f"job {short_id(job.id(), 12)}")
             if job.status().active():
                 host = self._hosts.get(job.host() or "")
                 if host is None or not host.up():
-                    lines.append(f"{job.id()[:12]}: its host is down")
+                    lines.append(f"{short_id(job.id(), 12)}: its host is down")
                     continue
                 try:
                     host.signal(job, SIGNAL.KILL.value)
                 except (HostUnreachable, JobError) as e:
-                    lines.append(f"{job.id()[:12]}: {e}")
+                    lines.append(f"{short_id(job.id(), 12)}: {e}")
                     continue
                 self._record_memory(job, host, JobStatus.KILLED.value)
                 job.set_status(JobStatus.KILLED)
@@ -2134,7 +2164,7 @@ class Scheduler:
                 self._memory_floors[job.id()] = wanted
             job.reset()
             lines.append(
-                f"{job.id()[:12]}: queued again"
+                f"{short_id(job.id(), 12)}: queued again"
                 + (f" with at least {format_size(wanted)}" if wanted else "")
             )
         return lines
@@ -2158,7 +2188,7 @@ class Scheduler:
         if not targets:
             raise CommandError("no jobs to reset")
         for job in targets:
-            self._require_mine(job.id(), f"job {job.id()[:12]}")
+            self._require_mine(job.id(), f"job {short_id(job.id(), 12)}")
         lines, count = [], 0
         for job in targets:
             if job.status() == JobStatus.UNKNOWN and force:
@@ -2167,7 +2197,7 @@ class Scheduler:
                 count += 1
             else:
                 lines.append(
-                    f"{job.id()[:8]} is {job.status()}; "
+                    f"{short_id(job.id())} is {job.status()}; "
                     + (
                         "use --force to requeue it anyway"
                         if job.status() == JobStatus.UNKNOWN
@@ -2189,7 +2219,7 @@ class Scheduler:
                 try:
                     killed += host.signal(job, SIGNAL.KILL.value)
                 except (HostUnreachable, JobError) as e:
-                    lines.append(f"{job.id()[:8]}: {e}")
+                    lines.append(f"{short_id(job.id())}: {e}")
             lines.append(f"sent SIGKILL to {killed} job(s)")
         else:
             running = sum(
@@ -2205,7 +2235,7 @@ class Scheduler:
     def _refuse_if_active(self, jobs: Iterable[Job], what: str) -> None:
         active = [job for job in jobs if job.status().active()]
         if active:
-            ids = ", ".join(job.id()[:8] for job in active[:10])
+            ids = ", ".join(short_id(job.id()) for job in active[:10])
             more = f" and {len(active) - 10} more" if len(active) > 10 else ""
             raise CommandError(
                 f"can't delete {what}: {len(active)} job(s) are still "
@@ -2278,10 +2308,12 @@ class Scheduler:
         selected = {job.id() for job in targets}
         for job in targets:
             if not self._mine(job.id()):
-                lines.append(f"{job.id()[:8]}: skipped, not yours")
+                lines.append(f"{short_id(job.id())}: skipped, not yours")
                 continue
             if job.status().active():
-                lines.append(f"{job.id()[:8]}: skipped, it is {job.status()}")
+                lines.append(
+                    f"{short_id(job.id())}: skipped, it is {job.status()}"
+                )
                 continue
             dependents = self._pending_dependents(selected | {job.id()})
             needing = [
@@ -2295,8 +2327,8 @@ class Scheduler:
             ]
             if needing:
                 lines.append(
-                    f"{job.id()[:8]}: skipped, {len(needing)} job(s) that "
-                    "haven't run yet depend on it"
+                    f"{short_id(job.id())}: skipped, {len(needing)} job(s) "
+                    "that haven't run yet depend on it"
                 )
                 continue
             self._forget_job(job)
@@ -2325,7 +2357,7 @@ class Scheduler:
                 raise CommandError(
                     f"{prefix!r} matches {len(matches)} deleted jobs"
                 )
-            self._require_mine(matches[0], f"job {matches[0][:12]}")
+            self._require_mine(matches[0], f"job {short_id(matches[0], 12)}")
             self._deleted_jobs.discard(matches[0])
             restored += 1
         if not restored:
