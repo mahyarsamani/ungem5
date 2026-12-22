@@ -17,6 +17,13 @@ What imports can't show is reported, not guessed:
   module that holds them) are data: they stay on the shared filesystem and
   are linked into the job's working directory at the same relative path.
 
+A symlink in the project whose target lies outside it (SIFT's `workloads`,
+a link to the PhD repo's `shared/workloads`) counts as part of the project
+only if the project lists it in `path_config.local_links` of
+`project_config.json`; then its files are bundled and linked through it as
+if it were a directory of the project. An unlisted one is a warning, since
+nothing reached through it reaches the job.
+
 A `Bundle` keeps the files at their paths relative to the root, so code
 that finds the root from `__file__` finds the job's working directory. Its
 id is the sha256 of every file's path and content; `pack` makes a tar of
@@ -69,16 +76,64 @@ def _digest(root: Path, files: list[str]) -> str:
     return hasher.hexdigest()
 
 
+class _Project:
+    """Where a path sits in the project: under its root, or under one of
+    the symlinks it lists as local, whose targets count as its own."""
+
+    def __init__(self, root: Path, links: list[Path]) -> None:
+        self.root = root
+        self._links: list[tuple[Path, Path]] = []
+        for link in links:
+            link = Path(link) if Path(link).is_absolute() else root / link
+            if not link.is_relative_to(root):
+                raise BundleError(f"local link {link} is not under {root}")
+            self._links.append((link.relative_to(root), link.resolve()))
+        # NOTE: Unlisted symlinks out of the project that imports or data
+        # went through, as paths relative to the root.
+        self.escapes: set[str] = set()
+
+    def relative(self, path: Path) -> Path | None:
+        """`path`, absolute, as a path relative to the root, or None if it
+        is outside the project."""
+        resolved = path.resolve()
+        if resolved.is_relative_to(self.root):
+            return resolved.relative_to(self.root)
+        for name, target in self._links:
+            if resolved.is_relative_to(target):
+                return name / resolved.relative_to(target)
+        return None
+
+    def note_escape(self, path: Path) -> None:
+        """Record the unlisted symlink through which `path`, a path in the
+        project's tree, leaves the project."""
+        if not path.is_relative_to(self.root):
+            return
+        prefix = self.root
+        for part in path.relative_to(self.root).parts:
+            prefix = prefix / part
+            if prefix.is_symlink() and self.relative(prefix) is None:
+                self.escapes.add(str(prefix.relative_to(self.root)))
+                return
+
+
+def local_path(path: Path, root: Path, links: list[Path] = ()) -> str | None:
+    """`path` relative to the project `root`, through its local `links`,
+    or None if it is outside the project."""
+    return _relative_name(_Project(Path(root).resolve(), list(links)), path)
+
+
+def _relative_name(project: _Project, path: Path) -> str | None:
+    relative = project.relative(Path(path).absolute())
+    return None if relative is None else str(relative)
+
+
 class _Finder:
     """Resolves module names against the search roots, as Python's path
     finder would for regular packages and modules."""
 
-    def __init__(self, roots: list[Path], root: Path) -> None:
+    def __init__(self, roots: list[Path], project: _Project) -> None:
         self._roots = roots
-        self._root = root
-
-    def _inside(self, path: Path) -> bool:
-        return path.resolve().is_relative_to(self._root)
+        self._project = project
 
     def module(self, name: str) -> list[Path] | None:
         """The files importing `name` runs (its packages' `__init__.py`
@@ -98,8 +153,12 @@ class _Finder:
                 else:
                     found = None
                     break
-            if found and all(self._inside(path) for path in found):
+            if not found:
+                continue
+            if all(self._project.relative(path) is not None for path in found):
                 return found
+            for path in found:
+                self._project.note_escape(path)
         return None
 
 
@@ -141,9 +200,10 @@ def _imports(tree: ast.AST, path: Path, root: Path) -> tuple[list[str], list[str
     return names, warnings
 
 
-def _data(tree: ast.AST, path: Path, root: Path) -> list[str]:
-    """String literals naming an existing path under the root, relative to
+def _data(tree: ast.AST, path: Path, project: _Project) -> list[str]:
+    """String literals naming an existing path in the project, relative to
     the root or to this file's directory, as paths relative to the root."""
+    root = project.root
     found = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
@@ -166,36 +226,52 @@ def _data(tree: ast.AST, path: Path, root: Path) -> list[str]:
                     continue
                 if not candidate.exists():
                     continue
-                resolved = candidate.resolve()
+                relative = project.relative(candidate)
             except (OSError, ValueError):
                 continue
-            if resolved.is_relative_to(root) and resolved != root:
-                found.append(str(resolved.relative_to(root)))
+            if relative is None:
+                project.note_escape(candidate)
+            elif relative != Path():
+                found.append(str(relative))
                 break
     return found
 
 
 def discover(
-    script: Path, root: Path, extra_files: list[Path] = ()
+    script: Path,
+    root: Path,
+    extra_files: list[Path] = (),
+    links: list[Path] = (),
 ) -> Bundle:
     """The bundle of `script`: it, every project file its imports reach,
-    `extra_files`, and the data paths they name."""
-    root = Path(root).resolve()
-    script = Path(script).resolve()
-    if not script.is_relative_to(root):
-        raise BundleError(f"{script} is not under the project {root}")
-    finder = _Finder([script.parent, root], root)
-    files: set[Path] = set()
+    `extra_files`, and the data paths they name. `links` are the
+    project's local links (`path_config.local_links`), absolute or
+    relative to `root`."""
+    project = _Project(Path(root).resolve(), list(links))
+    root = project.root
+
+    def in_project(path: Path) -> Path:
+        """`path` as the project sees it: under the root, through a local
+        link if that is where it lies."""
+        name = _relative_name(project, path)
+        if name is None:
+            raise BundleError(f"{path} is not under the project {root}")
+        return root / name
+
+    script = in_project(script)
+    finder = _Finder([script.parent, root], project)
+    files: set[str] = set()
     data: set[str] = set()
     warnings: list[str] = []
-    pending = [script, *(Path(p).resolve() for p in extra_files)]
+    pending = [script, *(in_project(path) for path in extra_files)]
     while pending:
         path = pending.pop()
-        if path in files:
+        name = str(path.relative_to(root))
+        if name in files:
             continue
         if not path.is_file():
             raise BundleError(f"{path} does not exist")
-        files.add(path)
+        files.add(name)
         if path.suffix != ".py":
             continue
         try:
@@ -204,10 +280,16 @@ def discover(
             raise BundleError(f"{path}: {e}") from None
         names, found = _imports(tree, path, root)
         warnings += found
-        for name in names:
-            pending += finder.module(name) or []
-        data.update(_data(tree, path, root))
-    relative = sorted(str(path.relative_to(root)) for path in files)
+        for module in names:
+            pending += [in_project(p) for p in finder.module(module) or []]
+        data.update(_data(tree, path, project))
+    warnings += [
+        f"{link} is a symlink out of the project, so nothing reached through "
+        "it is bundled or linked; list it in path_config.local_links of "
+        "project_config.json if jobs need it"
+        for link in sorted(project.escapes)
+    ]
+    relative = sorted(files)
     # NOTE: A data path that is a bundled file is code, not data, and one
     # inside another data path comes with it.
     data -= set(relative)

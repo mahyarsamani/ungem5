@@ -31,6 +31,7 @@ def project(tmp_path):
         tmp_path / "bin",
         tmp_path / "out",
         None,
+        [],
         "ARM",
         "CHI",
         "fast",

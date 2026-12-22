@@ -11,7 +11,11 @@ from pathlib import Path
 import pytest
 
 from ungem5.jobs.bundle import BundleError, discover, pack, unpack
-from ungem5.jobs.gem5_work import gem5Experiment, gem5Job
+from ungem5.jobs.gem5_work import (
+    gem5Experiment,
+    gem5Job,
+    gem5ProjectConfiguration,
+)
 from ungem5.jobs.script import compile_objects
 from ungem5.schedule.scheduler import CommandError, Scheduler, current_user
 from ungem5.schedule.state import StateStore
@@ -120,6 +124,58 @@ def test_a_working_directory_merges_data_with_bundled_files(project, tmp_path):
     assert not (work / "scripts" / "unused.py").exists()
     # NOTE: Made once.
     assert workdir(str(store), found.id, str(project), ["workloads"]) == str(work)
+
+
+def _link_out(project: Path, name: str) -> Path:
+    """Move `name` out of the project and leave a symlink to it, as SIFT's
+    workloads link to the PhD repo's shared/workloads."""
+    target = project.parent / "shared" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    (project / name).rename(target)
+    (project / name).symlink_to(Path("..") / "shared" / name)
+    return target
+
+
+def test_a_listed_symlink_out_of_the_project_counts_as_the_project(project):
+    script = project / "scripts" / "run.py"
+    before = discover(script, project)
+    _link_out(project, "workloads")
+    found = discover(script, project, links=["workloads"])
+    # NOTE: The same bundle as when workloads/ was a directory in it.
+    assert (found.files, found.data, found.id) == (
+        before.files, before.data, before.id
+    )
+    assert "workloads/__init__.py" in found.files
+    assert not any("symlink" in w for w in found.warnings)
+    # NOTE: A link may be given absolute, as the project config gives it.
+    absolute = discover(script, project, links=[project / "workloads"])
+    assert absolute.files == found.files
+
+
+def test_an_unlisted_symlink_out_of_the_project_is_a_warning(project):
+    _link_out(project, "workloads")
+    found = discover(project / "scripts" / "run.py", project)
+    assert not any(name.startswith("workloads") for name in found.files)
+    assert not any(name.startswith("workloads") for name in found.data)
+    (warning,) = [w for w in found.warnings if "symlink" in w]
+    assert warning.startswith("workloads is a symlink out of the project")
+    assert "local_links" in warning
+
+
+def test_a_working_directory_links_data_through_a_local_link(project, tmp_path):
+    target = _link_out(project, "workloads")
+    found = discover(project / "scripts" / "run.py", project, links=["workloads"])
+    store = tmp_path / "store"
+    io = LocalIO()
+    io.call("put_bundle", str(store), found.id, pack(found))
+    work = Path(workdir(str(store), found.id, str(project), found.data))
+    # NOTE: workloads/__init__.py is bundled; sysroots is linked through
+    # the project's own link, so the job reads it at the project's path.
+    assert (work / "workloads" / "__init__.py").is_file()
+    sysroots = work / "workloads" / "sysroots"
+    assert sysroots.is_symlink()
+    assert sysroots.readlink() == project / "workloads" / "sysroots"
+    assert sysroots.resolve() == (target / "sysroots").resolve()
 
 
 @pytest.fixture
@@ -241,3 +297,55 @@ def test_the_scheduler_ships_each_bundle_once(runnable, tmp_path):
     run(resumed, "reset", jobs=[j.id() for j in experiment.jobs()])
     resumed._tick()
     assert list(other.bundles) == [bundle_id]
+
+
+def _write_project_config(root: Path, local_links: list[str]) -> None:
+    config = gem5ProjectConfiguration(
+        "p", root, root / "gem5", root / "bin", root / "out", None,
+        local_links, "ARM", "CHI", "fast", 64,
+    )
+    (root / "project_config.json").write_text(
+        json.dumps(config.to_dict(), default=str)
+    )
+
+
+def test_a_worker_runs_code_reached_through_a_local_link(
+    runnable, tmp_path, monkeypatch
+):
+    root, gem5 = runnable
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
+    _link_out(root, "components")
+    _write_project_config(root, ["components"])
+    experiment = gem5Experiment("e", root, gem5, tmp_path / "out")
+    assert experiment.local_links() == [root / "components"]
+    job = gem5Job(experiment, None, root / "run.py", "inputs/data.txt")
+    assert "components/value.py" in job.bundle().files
+    spec = job.bundle_spec()
+
+    worker = Worker(store=tmp_path / "store")
+    worker.exposed_put_bundle(ME, spec["id"], pack(job.bundle()))
+    worker.exposed_launch_job(
+        job.id(), ME, str(job.cwd()), job.command(), str(job.outdir()),
+        tuple((label, str(path)) for label, path in job.files()),
+        tuple((content, str(path)) for _, content, path in job.dumps()),
+        (spec["id"], spec["root"], tuple(spec["data"])),
+    )
+    deadline = time.time() + 15
+    while resolve_status(job.outdir())[0] in ("running", "missing"):
+        assert time.time() < deadline
+        time.sleep(0.05)
+    assert resolve_status(job.outdir())[0] == "exited", (
+        job.outdir() / "stderr"
+    ).read_text()
+    assert (job.outdir() / "result.txt").read_text() == "old seen"
+
+
+def test_a_project_config_without_local_links_names_the_key(runnable, tmp_path):
+    root, gem5 = runnable
+    _write_project_config(root, [])
+    config = json.loads((root / "project_config.json").read_text())
+    del config["path_config"]["local_links"]
+    (root / "project_config.json").write_text(json.dumps(config))
+    experiment = gem5Experiment("e", root, gem5, tmp_path / "out")
+    with pytest.raises(RuntimeError, match="local_links"):
+        gem5Job(experiment, None, root / "run.py")

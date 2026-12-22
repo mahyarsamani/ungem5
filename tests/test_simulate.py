@@ -43,7 +43,7 @@ def project(tmp_path):
     (tmp_path / "project" / "run.py").write_text("")
     return gem5ProjectConfiguration(
         "p", tmp_path / "project", tmp_path / "gem5", tmp_path / "bin",
-        tmp_path / "out", None, "ARM", "CHI", "fast", 64,
+        tmp_path / "out", None, [], "ARM", "CHI", "fast", 64,
     )
 
 

@@ -15,25 +15,36 @@ config_file_name = "project_config.json"
 gem5_repo_url = "https://github.com/gem5/gem5.git"
 
 
+def find_project_config(path: Path) -> gem5ProjectConfiguration | None:
+    """The project config in `path` or the nearest directory above it, or
+    None if there is none."""
+    path = Path(path).resolve()
+    while not (path / config_file_name).exists():
+        if path.parent == path:
+            return None
+        path = path.parent
+    with open(path / config_file_name, "r") as config_file:
+        data = json.load(config_file)
+    try:
+        return gem5ProjectConfiguration.from_dict(data)
+    except KeyError as e:
+        raise RuntimeError(
+            f"{path / config_file_name} has no {e.args[0]!r}; add it "
+            "(path_config.local_links is [] for a project without local "
+            "links)"
+        ) from None
+
+
 def _get_project_config(
     path: Path = Path.cwd().resolve(),
 ) -> gem5ProjectConfiguration:
-    while True:
-        if (path / config_file_name).exists():
-            break
-        else:
-            if path.parent == path:
-                raise RuntimeError(
-                    f"Could not find a project config file anywhere "
-                    f"in the path to current directory:\n\t{Path.cwd().resolve()}"
-                )
-            else:
-                path = path.parent
-
-    config_dict = {}
-    with open(path / config_file_name, "r") as config_file:
-        config_dict = json.load(config_file)
-    return gem5ProjectConfiguration.from_dict(config_dict)
+    config = find_project_config(path)
+    if config is None:
+        raise RuntimeError(
+            f"Could not find a project config file anywhere "
+            f"in the path to current directory:\n\t{Path.cwd().resolve()}"
+        )
+    return config
 
 
 def initialize_directories(gem5_proj_config: gem5ProjectConfiguration):

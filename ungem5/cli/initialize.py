@@ -86,6 +86,9 @@ def _process_initialize_args(initialize_args, unknown_args) -> int:
         initialize_args.gem5_binary_base_dir,
         initialize_args.gem5_out_base_dir,
         initialize_args.gem5_resource_json_path,
+        # NOTE: A new project lists its local links by hand once it has
+        # some (see ungem5.jobs.bundle).
+        [],
         initialize_args.default_isas,
         initialize_args.default_protocols,
         initialize_args.default_binary_opt,

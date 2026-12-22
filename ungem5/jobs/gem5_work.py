@@ -14,7 +14,7 @@ from typing import List, Optional
 from ..common.log import warn
 from ..run.simulate import RunSpec
 from ..schedule.runner import JOB_DIR
-from .bundle import Bundle, discover
+from .bundle import Bundle, discover, local_path
 from .resources import Resources
 from .work import Job, Experiment, PerHostJob, ProjectConfiguration
 
@@ -348,16 +348,18 @@ class gem5Job(Job):
             # the job runs in the bundle's directory, with the script at
             # its path relative to the root.
             root = experiment.cwd()
+            links = experiment.local_links()
             extra = set()
             for value in (*args, *kwargs.values()):
                 if isinstance(value, (str, Path)) and not Path(value).is_absolute():
                     path = root / value
-                    if path.exists() and path.resolve().is_relative_to(root):
-                        extra.add(str(path.resolve().relative_to(root)))
+                    name = local_path(path, root, links) if path.exists() else None
+                    if name is not None:
+                        extra.add(name)
             found = replace(found, data=sorted(set(found.data) | extra))
             script = run_script_path
-            script = (script if script.is_absolute() else root / script).resolve()
-            script, cwd = str(script.relative_to(root)), None
+            script = script if script.is_absolute() else root / script
+            script, cwd = local_path(script, root, links), None
         else:
             script, cwd = str(run_script_path), str(experiment.cwd())
         self._run_spec = RunSpec(
@@ -563,16 +565,31 @@ class gem5Experiment(Experiment):
         self._bundle = bundle
         self._extra_files = [Path(path) for path in extra_files]
         self._bundles: dict[Path, Bundle] = {}
+        self._local_links: list[Path] | None = None
+
+    def local_links(self) -> list[Path]:
+        """The symlinks the project counts as its own
+        (`path_config.local_links` of the `project_config.json` at or
+        above `cwd`); none without a project config."""
+        if self._local_links is None:
+            # NOTE: Imported here: config_util imports this module.
+            from .config_util import find_project_config
+
+            config = find_project_config(self._cwd)
+            self._local_links = (
+                [] if config is None else config.path_config().local_links()
+            )
+        return self._local_links
 
     def bundle_for(self, run_script_path: Path) -> Bundle | None:
         """The bundle of a run script, found once per script."""
         if not self._bundle:
             return None
         script = Path(run_script_path)
-        script = (script if script.is_absolute() else self._cwd / script).resolve()
+        script = script if script.is_absolute() else self._cwd / script
         if script not in self._bundles:
             self._bundles[script] = discover(
-                script, self._cwd, self._extra_files
+                script, self._cwd, self._extra_files, self.local_links()
             )
         return self._bundles[script]
 
@@ -710,7 +727,14 @@ class gem5PathConfiguration:
         gem5_binary_base_dir: str,
         gem5_out_base_dir: str,
         gem5_resource_json_path: Optional[str] = None,
+        local_links: List[str] = (),
     ):
+        """
+        :param local_links: symlinks in the project, relative to
+            `project_dir`, whose targets count as part of the project
+            when jobs are bundled (e.g. ["workloads"]; see
+            ungem5.jobs.bundle).
+        """
         self._project_dir = Path(project_dir).resolve()
         self._gem5_source_dir = Path(gem5_source_dir).resolve()
         self._gem5_binary_base_dir = Path(gem5_binary_base_dir).resolve()
@@ -721,6 +745,13 @@ class gem5PathConfiguration:
             ).resolve()
         else:
             self._gem5_resource_json_path = None
+        self._local_links = [str(link) for link in local_links]
+        for link in self._local_links:
+            if Path(link).is_absolute() or ".." in Path(link).parts:
+                raise ValueError(
+                    f"local link {link!r} must be a path inside the project, "
+                    "relative to project_dir"
+                )
 
     def project_dir(self):
         return self._project_dir
@@ -737,6 +768,10 @@ class gem5PathConfiguration:
     def gem5_out_base_dir(self):
         return self._gem5_out_base_dir
 
+    def local_links(self) -> list[Path]:
+        """The project's local links, as absolute paths (not resolved)."""
+        return [self._project_dir / link for link in self._local_links]
+
     def to_dict(self) -> dict:
         return {
             "project_dir": self._project_dir,
@@ -744,6 +779,7 @@ class gem5PathConfiguration:
             "gem5_binary_base_dir": self._gem5_binary_base_dir,
             "gem5_out_base_dir": self._gem5_out_base_dir,
             "gem5_resource_json_path": self._gem5_resource_json_path,
+            "local_links": self._local_links,
         }
 
     @classmethod
@@ -754,6 +790,7 @@ class gem5PathConfiguration:
             gem5_binary_base_dir=data["gem5_binary_base_dir"],
             gem5_out_base_dir=data["gem5_out_base_dir"],
             gem5_resource_json_path=data["gem5_resource_json_path"],
+            local_links=data["local_links"],
         )
 
 
@@ -766,6 +803,7 @@ class gem5ProjectConfiguration(ProjectConfiguration):
         gem5_binary_base_dir: str,
         gem5_out_base_dir: str,
         gem5_resource_json_path: str,
+        local_links: List[str],
         default_isas: str,
         default_protocols: str,
         default_binary_opt: str,
@@ -779,6 +817,7 @@ class gem5ProjectConfiguration(ProjectConfiguration):
             gem5_binary_base_dir,
             gem5_out_base_dir,
             gem5_resource_json_path,
+            local_links,
         )
         self._build_config = gem5BuildConfiguration(
             default_isas,
@@ -824,6 +863,7 @@ class gem5ProjectConfiguration(ProjectConfiguration):
             gem5_resource_json_path=path_dict["gem5_resource_json_path"],
             gem5_binary_base_dir=path_dict["gem5_binary_base_dir"],
             gem5_out_base_dir=path_dict["gem5_out_base_dir"],
+            local_links=path_dict["local_links"],
             default_isas=",".join(build_dict["isas"]),
             default_protocols=",".join(build_dict["protocols"]),
             default_binary_opt=build_dict["binary_opt"],
