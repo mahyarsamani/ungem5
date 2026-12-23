@@ -135,40 +135,50 @@ class _Finder:
         self._roots = roots
         self._project = project
 
-    def module(self, name: str) -> list[Path] | None:
+    def module(self, name: str) -> list[tuple[Path, str]] | None:
         """The files importing `name` runs (its packages' `__init__.py`
-        and the module itself), or None if it isn't under a root."""
+        and the module itself), each with the module name Python gives
+        it, or None if it isn't under a root."""
         parts = name.split(".")
         for base in self._roots:
             found, directory = [], base
             for i, part in enumerate(parts):
                 package = directory / part / "__init__.py"
                 module = directory / f"{part}.py"
+                dotted = ".".join(parts[: i + 1])
                 if package.is_file():
-                    found.append(package)
+                    found.append((package, dotted))
                     directory = directory / part
                 elif module.is_file() and i == len(parts) - 1:
-                    found.append(module)
+                    found.append((module, dotted))
                     break
                 else:
                     found = None
                     break
             if not found:
                 continue
-            if all(self._project.relative(path) is not None for path in found):
+            if all(self._project.relative(path) is not None for path, _ in found):
                 return found
-            for path in found:
+            for path, _ in found:
                 self._project.note_escape(path)
         return None
 
 
-def _imports(tree: ast.AST, path: Path, root: Path) -> tuple[list[str], list[str]]:
+def _imports(
+    tree: ast.AST, path: Path, root: Path, module: str | None
+) -> tuple[list[str], list[str]]:
     """(module names this file imports, warnings). A `from a import b`
-    yields both `a` and `a.b`, since `b` may be a submodule."""
+    yields both `a` and `a.b`, since `b` may be a submodule. `module` is
+    the name Python imports the file as, which places its relative
+    imports: `mods` for scripts/mods/__init__.py found beside the run
+    script, not `scripts.mods`. Without one (the run script itself, an
+    extra file), the file's path from the root stands in for it."""
     names, warnings = [], []
-    package = ".".join(path.relative_to(root).with_suffix("").parts[:-1])
-    if path.name == "__init__.py":
-        package = ".".join(path.relative_to(root).parent.parts)
+    if module is None:
+        parts = path.relative_to(root).with_suffix("").parts
+        module = ".".join(parts[:-1] if path.name == "__init__.py" else parts)
+    # NOTE: A package's own name is its package; a module's is its parent.
+    package = module if path.name == "__init__.py" else module.rpartition(".")[0]
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names += [alias.name for alias in node.names]
@@ -263,9 +273,13 @@ def discover(
     files: set[str] = set()
     data: set[str] = set()
     warnings: list[str] = []
-    pending = [script, *(in_project(path) for path in extra_files)]
+    # NOTE: (path, the module name it is imported as, or None if unknown).
+    pending: list[tuple[Path, str | None]] = [
+        (script, None),
+        *((in_project(path), None) for path in extra_files),
+    ]
     while pending:
-        path = pending.pop()
+        path, dotted = pending.pop()
         name = str(path.relative_to(root))
         if name in files:
             continue
@@ -278,10 +292,13 @@ def discover(
             tree = ast.parse(path.read_bytes(), filename=str(path))
         except SyntaxError as e:
             raise BundleError(f"{path}: {e}") from None
-        names, found = _imports(tree, path, root)
+        names, found = _imports(tree, path, root, dotted)
         warnings += found
         for module in names:
-            pending += [in_project(p) for p in finder.module(module) or []]
+            pending += [
+                (in_project(p), imported)
+                for p, imported in finder.module(module) or []
+            ]
         data.update(_data(tree, path, project))
     warnings += [
         f"{link} is a symlink out of the project, so nothing reached through "

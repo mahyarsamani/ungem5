@@ -99,6 +99,36 @@ def test_discover_follows_imports_like_python(project):
         discover(project.parent / "elsewhere.py", project)
 
 
+def test_relative_imports_in_a_package_beside_the_script(tmp_path):
+    # NOTE: Like SIFT's scripts/mods: Python imports it as `mods`, since
+    # scripts/ (no __init__.py) is on the path, so `.update_path` is
+    # mods.update_path, not scripts.mods.update_path.
+    root = tmp_path / "project"
+    write(root, {
+        "scripts/run.py": (
+            "from mods.core_mods import version\n"
+            "import components\n"
+        ),
+        "scripts/mods/__init__.py": "from .update_path import update_path\n",
+        "scripts/mods/update_path.py": "def update_path(): pass\n",
+        "scripts/mods/core_mods.py": (
+            "from .update_path import update_path\n"
+            "from ..elsewhere import nothing\n"
+        ),
+        "components/__init__.py": "from .board import Board\n",
+        "components/board.py": "Board = 1\n",
+    })
+    found = discover(root / "scripts" / "run.py", root)
+    assert found.files == [
+        "components/__init__.py",
+        "components/board.py",
+        "scripts/mods/__init__.py",
+        "scripts/mods/core_mods.py",
+        "scripts/mods/update_path.py",
+        "scripts/run.py",
+    ]
+
+
 def test_packing_is_the_same_bytes_and_unpacking_checks_the_id(project, tmp_path):
     found = discover(project / "scripts" / "run.py", project)
     assert pack(found) == pack(found)
